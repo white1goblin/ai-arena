@@ -87,6 +87,10 @@ for (let g = startGen; g < gens; g++) {
     const opp = stage === 3 ? (hof.length ? hof[hof.length - 1] : xs[(bi + 1) % pop]) : null;
     fs.writeFileSync(path.join(out, 'replays', `s${stage}-gen-${String(gen).padStart(4, '0')}.json`), JSON.stringify({ stage, gen, seed: epSeeds[0], layers, fitness: fit[bi], red: best, blue: opp }));
   }
+  if (gen <= 3) { // diverse fighters for the montage (Sina #177)
+    const order = fit.map((f, i) => [f, i]).sort((a, b) => b[0] - a[0]).map((p) => p[1]);
+    for (let j = 0; j < Math.min(6, pop); j++) { const k = order[Math.round((j * (pop - 1)) / 5)]; fs.writeFileSync(path.join(out, 'replays', `s${stage}-gen-${String(gen).padStart(4, '0')}-sample-${j}.json`), JSON.stringify({ stage, gen, seed: epSeeds[0], layers, fitness: fit[k], rank: j, red: xs[k], blue: null })); }
+  }
   if (gen % 10 === 0 || gen === gens) fs.writeFileSync(ckptPath, JSON.stringify({ stage, es: es.save(), hof, best, layers }));
   console.log(`s${stage} gen ${gen} best ${fit[bi].toFixed(2)} mean ${mean.toFixed(2)} sigma ${es.sigma.toFixed(3)} ${secs.toFixed(1)}s`);
 }
