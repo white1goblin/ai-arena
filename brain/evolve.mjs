@@ -72,6 +72,15 @@ export async function step(state) {
     fit[k] += mine / matches;
     agg.hits += t.hits; agg.taken += t.taken; agg.falls += t.falls; agg.head += t.headSum; agg.steps += t.steps; agg.off += t.offEdge; agg.parries += t.parries; agg.n++;
   });
+  // Blooper (Nima #236): every 10 gens keep one non-champion match where our fighter fell off the platform
+  // (else the worst fighter's match), with the exact seed/opponent so render replays it identically.
+  state.blooper = null;
+  if ((g + 1) % (state.holdoutEvery ?? 10) === 0) {
+    let pick = -1;
+    for (let i = 0; i < results.length && pick < 0; i++) { const [, swap] = owner[i]; if (!swap && results[i].tallyRed.offEdge > 0) pick = i; }
+    if (pick < 0) { let worst = Infinity; results.forEach((r, i) => { if (!owner[i][1] && r.red < worst) { worst = r.red; pick = i; } }); }
+    if (pick >= 0) { const j = jobs[pick]; state.blooper = { weights: j.red, opponentWeights: j.blue, matchSeed: j.seed, stage, gen: g + 1, layers, fitness: results[pick].red, kind: results[pick].tallyRed.offEdge > 0 ? 'off_edge' : 'worst' }; }
+  }
   const bi = es.tell(xs, fit);
   const gen = g + 1;
   const opp = stage === 3 ? (state.hof.length ? state.hof[state.hof.length - 1] : xs[(bi + 1) % pop]) : null;
@@ -120,6 +129,7 @@ export function evalHoldout(stage, w, opp = null, rounds = 10) {
 export function champion(state) { return state.champ; }
 
 // Extra fighters to render this gen (only for the first few gens), else []. Each has the champion() shape + rank/fitness.
+export function blooper(state) { return state.blooper ?? null; }
 export function samples(state) { return state.samples ?? []; }
 
 export function serialize(state) {
