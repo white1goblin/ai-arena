@@ -127,7 +127,7 @@ function captionDraw(text, alpha) {
   const [l1, l2] = text.split('|');
   g.save(); g.globalAlpha = alpha; g.textAlign = 'center';
   const big = vertical ? 96 : 84; g.lineJoin = 'round';
-  const y0 = vertical ? 300 : H * 0.15;
+  const y0 = vertical ? 440 : H * 0.22;
   g.font = `900 ${big}px sans-serif`;
   g.lineWidth = 14; g.strokeStyle = '#000'; g.strokeText(l1, W / 2, y0); g.fillStyle = '#fff'; g.fillText(l1, W / 2, y0);
   if (l2) { g.strokeText(l2, W / 2, y0 + big * 1.1); g.fillStyle = '#ffd23f'; g.fillText(l2, W / 2, y0 + big * 1.1); }
