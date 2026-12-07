@@ -56,7 +56,7 @@ const save = (gen) => {
 let gen = 0, lastSaved = -1;
 while (true) {
   const g0 = Date.now();
-  const m = brain.step(state);
+  const m = await brain.step(state); // async since King's worker pool (works for sync brains too)
   gen = m.gen;
   // King: robust champion check every 10 gens -> holdout.csv (Sina #208); separate file so metrics.csv columns stay stable
   if (m.holdout_score != null) {
