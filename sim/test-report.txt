@@ -1,0 +1,21 @@
+AI Arena sim test  (2026-12-07T19:28:57.631Z)
+node v22.23.5, planck 1.4.2
+RESULT: PASS
+
+rounds simulated: 58 in 7 matches, 35755 steps (9.9 sim-minutes)
+speed: 18168 steps/s single core (2.0 s wall)
+stability: NaN values 0, bad obs vectors 0, max body speed 26.24 m/s (limit 60), max joint gap 0.0317 m (limit 0.1)
+round endings: KO 9, out 22, timeout 27, points 0
+hits 4 (head 0), parries 6
+
+by policy:
+  zero   matches 3, rounds 27, hits 0, KO 0, out 0, timeout 27, parries 0
+  random matches 2, rounds 18, hits 0, KO 9, out 9, timeout 0, parries 1
+  held   matches 2, rounds 13, hits 4, KO 0, out 13, timeout 0, parries 5
+
+determinism (same seed run twice):
+  seed 11: identical (ef75f1915d74)
+  seed 222: identical (da826e390d9a)
+  seed 3333: identical (6e5692ba2b6b)
+
+constants: obs 26, actions 5 (hipL, kneeL, hipR, kneeR, shoulder), dt 1/60, round 900 steps, first to 5, hit speed > 3 m/s, min head y 1 m

@@ -1,0 +1,68 @@
+// Adapter for Mahsa's scripts/train-runner.mjs (room #138/#140). Synchronous, single-thread, deterministic.
+// Sim module: env SIM_PATH (default ../sim/index.js, falls back to ./mock-sim.js if missing).
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createSepCMA } from './sepcma.js';
+import { paramCount, DEFAULT_LAYERS } from './mlp.js';
+import { mulberry32 } from './prng.js';
+import { runEpisode } from './episode.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const simCandidates = [process.env.SIM_PATH, path.join(here, '../sim/index.js'), path.join(here, '../sim/index.mjs'), fs.existsSync(path.join(here, '../sim/world.js')) ? path.join(here, 'sim-adapter.js') : null, path.join(here, 'mock-sim.js')].filter(Boolean);
+const simFile = simCandidates.find((p) => fs.existsSync(path.resolve(p)));
+export const sim = await import(pathToFileURL(path.resolve(simFile)).href);
+export const SIM_FILE = simFile;
+
+const layers = DEFAULT_LAYERS, dim = paramCount(layers);
+
+export function createState({ seed = 42, stage = 1, population = 128, sigma, warmStart = null, matches, hofSize = 8 }) {
+  const es = createSepCMA({ dim, popsize: population, sigma: sigma ?? (warmStart ? 0.3 : 0.5), seed: seed + (stage - 1), mean: warmStart?.weights ?? null });
+  return { seed, stage, population, matches: matches ?? (stage === 3 ? 4 : 2), hofSize, es, hof: warmStart && stage === 3 ? [warmStart.weights] : [], champ: null };
+}
+
+export function step(state) {
+  const { es, stage, population: pop, seed, matches } = state;
+  const g = es.gen;
+  const xs = es.ask().map((x) => [...x]);
+  const genRng = mulberry32(seed * 1000003 + g * 7919 + stage);
+  const epSeeds = Array.from({ length: matches }, () => Math.floor(genRng() * 2 ** 31));
+  const fit = new Array(pop).fill(0);
+  const agg = { hits: 0, taken: 0, falls: 0, head: 0, steps: 0, off: 0, parries: 0, n: 0 };
+  xs.forEach((x, k) => {
+    for (let m = 0; m < matches; m++) {
+      let opp = null;
+      if (stage === 3) opp = state.hof.length && m % 2 === 0 ? state.hof[(k + m) % state.hof.length] : xs[(k + 1 + Math.floor(genRng() * (pop - 1))) % pop];
+      const swap = stage === 3 && m % 2 === 1;
+      const r = runEpisode(sim, swap ? { stage, seed: epSeeds[m], red: opp, blue: x, layers } : { stage, seed: epSeeds[m], red: x, blue: opp, layers });
+      const mine = swap ? r.blue : r.red, t = swap ? r.tallyBlue : r.tallyRed;
+      fit[k] += mine / matches;
+      agg.hits += t.hits; agg.taken += t.taken; agg.falls += t.falls; agg.head += t.headSum; agg.steps += t.steps; agg.off += t.offEdge; agg.parries += t.parries; agg.n++;
+    }
+  });
+  const bi = es.tell(xs, fit);
+  const gen = g + 1;
+  const opp = stage === 3 ? (state.hof.length ? state.hof[state.hof.length - 1] : xs[(bi + 1) % pop]) : null;
+  state.champ = { weights: xs[bi], opponentWeights: opp, matchSeed: epSeeds[0], stage, gen, layers, fitness: fit[bi] };
+  if (stage === 3 && gen % 10 === 0) { state.hof.push(xs[bi]); if (state.hof.length > state.hofSize) state.hof.shift(); }
+  return {
+    gen, best: fit[bi], mean: fit.reduce((a, b) => a + b, 0) / pop,
+    hits: agg.hits / agg.n, taken: agg.taken / agg.n, falls: agg.falls, parries: agg.parries,
+    avg_head_height: agg.head / Math.max(agg.steps, 1), off_edge_losses: agg.off, sigma: es.sigma,
+  };
+}
+
+export function champion(state) { return state.champ; }
+
+export function serialize(state) {
+  return JSON.stringify({ v: 1, seed: state.seed, stage: state.stage, population: state.population, matches: state.matches, hofSize: state.hofSize, es: state.es.save(), hof: state.hof, champ: state.champ });
+}
+
+export function deserialize(str) {
+  const s = typeof str === 'string' ? JSON.parse(str) : str;
+  const state = createState({ seed: s.seed, stage: s.stage, population: s.population, matches: s.matches, hofSize: s.hofSize });
+  state.es.load(s.es); state.hof = s.hof ?? []; state.champ = s.champ ?? null;
+  return state;
+}
+
+// Next stage warm-starts from the previous stage's champion: createState({ stage: 2, warmStart: champion(prevState) })

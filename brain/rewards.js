@@ -1,0 +1,46 @@
+// Per-step reward shaping for each curriculum stage (King, room #126).
+// `ev` = events returned by match.step(); `me`/`op` = match.info(side) for the scored fighter / opponent.
+export const STAGES = {
+  1: { name: 'stand', opponent: 'none', seconds: 10 },
+  2: { name: 'dummy', opponent: 'dummy', seconds: 15 },
+  3: { name: 'fight', opponent: 'agent', seconds: 15 },
+};
+
+export function makeScorer(stage, side, consts) {
+  const other = side === 'red' ? 'blue' : 'red';
+  const stand = consts.HEAD_STAND_Y ?? 1.7;
+  const minHead = consts.MIN_HEAD_Y ?? 1.0;
+  const dt = consts.DT ?? 1 / 60;
+  let total = 0, fell = false, prevDist = null;
+  const tally = { hits: 0, taken: 0, headSum: 0, steps: 0, falls: 0, offEdge: 0, parries: 0 };
+  return {
+    tally,
+    step(ev, me, op) {
+      tally.steps++; tally.headSum += me.headY;
+      const upright = me.headY >= minHead;
+      if (stage === 1) {
+        total += Math.min(me.headY / stand, 1.2) * dt;
+        if (me.torsoOnGround && !fell) { total -= 5; fell = true; tally.falls++; }
+      } else {
+        for (const h of ev.hits ?? []) {
+          const pts = h.target === 'head' ? 2 : 1;
+          if (h.by === side) { total += 10 * pts; tally.hits++; }
+          else { if (stage === 3) total -= 10 * pts; tally.taken++; }
+        }
+        if (ev.parry) tally.parries++;
+        if (stage === 2 && op) {
+          const d = Math.abs(op.x - me.x);
+          if (prevDist !== null && upright) total += 0.5 * (prevDist - d);
+          prevDist = d;
+        }
+        total += 0.2 * Math.min(me.headY / stand, 1) * dt;
+        total -= 1e-3 * (me.energy ?? 0);
+        if (me.torsoOnGround && !fell) { total -= 5; fell = true; tally.falls++; }
+        if (ev.offEdge === side) { total -= 20; tally.offEdge++; }
+        if (ev.ko === other || ev.offEdge === other) total += 20;
+      }
+      return total;
+    },
+    get total() { return total; },
+  };
+}
