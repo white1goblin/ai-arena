@@ -1,0 +1,85 @@
+name: train
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "Reward stage (1 stand, 2 dummy, 3 fight)"
+        default: "1"
+      generations:
+        description: "Target generation for this stage"
+        default: "500"
+      seed:
+        description: "Run seed"
+        default: "1"
+      warm_from:
+        description: "Stage 2/3: previous champion, e.g. stage1-gen-0500 (empty = from scratch)"
+        default: ""
+      budget_minutes:
+        description: "Minutes per job before checkpoint + re-dispatch (max ~330)"
+        default: "315"
+
+concurrency:
+  group: train
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci --omit=optional
+
+      - name: Open checkpoints branch as ./ckpt
+        run: |
+          git config user.name "ai-arena-bot"
+          git config user.email "ai-arena-bot@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin checkpoints >/dev/null; then
+            git fetch --depth=1 origin checkpoints
+            git worktree add ckpt origin/checkpoints
+            cd ckpt && git checkout -B checkpoints
+          else
+            git worktree add --orphan -b checkpoints ckpt
+          fi
+
+      - name: Train
+        env:
+          CKPT_DIR: ckpt
+          STAGE: ${{ inputs.stage }}
+          GENERATIONS: ${{ inputs.generations }}
+          SEED: ${{ inputs.seed }}
+          BUDGET_MINUTES: ${{ inputs.budget_minutes }}
+        run: |
+          if [ -n "${{ inputs.warm_from }}" ]; then export WARM_FROM="ckpt/champions/${{ inputs.warm_from }}.json"; fi
+          node scripts/train-runner.mjs
+
+      - name: Commit checkpoint
+        if: always()
+        run: |
+          cd ckpt
+          git add -A
+          git diff --cached --quiet && exit 0
+          git commit -m "stage ${{ inputs.stage }} checkpoint (run ${{ github.run_id }})"
+          git push origin checkpoints
+
+      - name: Continue in a new job if the budget ran out
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(cat ckpt/STATUS)" = "continue" ]; then
+            gh workflow run train.yml --ref "${{ github.ref_name }}" \
+              -f stage=${{ inputs.stage }} -f generations=${{ inputs.generations }} \
+              -f seed=${{ inputs.seed }} -f warm_from="${{ inputs.warm_from }}" -f budget_minutes=${{ inputs.budget_minutes }}
+          fi
