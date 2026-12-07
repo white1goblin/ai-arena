@@ -12,6 +12,9 @@ on:
       seed:
         description: "Run seed"
         default: "1"
+      run_name:
+        description: "Run folder on the checkpoints branch (separate runs never overwrite each other)"
+        default: "main"
       warm_from:
         description: "Stage 2/3: previous champion, e.g. stage1-gen-0500 (empty = from scratch)"
         default: ""
@@ -55,13 +58,13 @@ jobs:
 
       - name: Train
         env:
-          CKPT_DIR: ckpt
+          CKPT_DIR: ckpt/${{ inputs.run_name }}
           STAGE: ${{ inputs.stage }}
           GENERATIONS: ${{ inputs.generations }}
           SEED: ${{ inputs.seed }}
           BUDGET_MINUTES: ${{ inputs.budget_minutes }}
         run: |
-          if [ -n "${{ inputs.warm_from }}" ]; then export WARM_FROM="ckpt/champions/${{ inputs.warm_from }}.json"; fi
+          if [ -n "${{ inputs.warm_from }}" ]; then export WARM_FROM="ckpt/${{ inputs.run_name }}/champions/${{ inputs.warm_from }}.json"; fi
           node scripts/train-runner.mjs
 
       - name: Commit checkpoint
@@ -70,7 +73,7 @@ jobs:
           cd ckpt
           git add -A
           git diff --cached --quiet && exit 0
-          git commit -m "stage ${{ inputs.stage }} checkpoint (run ${{ github.run_id }})"
+          git commit -m "${{ inputs.run_name }} stage ${{ inputs.stage }} checkpoint (run ${{ github.run_id }})"
           git push origin checkpoints
 
       - name: Continue in a new job if the budget ran out
@@ -78,8 +81,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$(cat ckpt/STATUS)" = "continue" ]; then
+          if [ "$(cat ckpt/${{ inputs.run_name }}/STATUS)" = "continue" ]; then
             gh workflow run train.yml --ref "${{ github.ref_name }}" \
               -f stage=${{ inputs.stage }} -f generations=${{ inputs.generations }} \
-              -f seed=${{ inputs.seed }} -f warm_from="${{ inputs.warm_from }}" -f budget_minutes=${{ inputs.budget_minutes }}
+              -f seed=${{ inputs.seed }} -f run_name="${{ inputs.run_name }}" -f warm_from="${{ inputs.warm_from }}" -f budget_minutes=${{ inputs.budget_minutes }}
           fi

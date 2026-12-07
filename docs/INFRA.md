@@ -10,11 +10,14 @@ Inputs: stage (1/2/3), generations (target gen), seed, budget_minutes (default 3
 
 ## Render: Actions -> render -> Run workflow
 Inputs: stage, gen (a saved checkpoint), formats (16x9 / 9x16 / both).
-Contract for `render/render.mjs` (Nima): `node render/render.mjs --replay <champion.json> --format 16x9|9x16 --out <dir>` writes 60 fps PNG frames `<dir>/000001.png`...
-The workflow encodes H.264 MP4 (crf 18, faststart), keeps it as an artifact for 30 days and uploads it to Gofile; links appear in the job summary.
+Pipeline: `scripts/champion-to-replay.mjs <champion.json>` re-runs the exact match (brain/episode.js + sim-adapter) and writes the renderer's replay JSON (render/FORMAT.md, hits derived from score changes). Then `render/render.mjs replay.json out.mp4 [--vertical]` (Nima). Both MP4s are kept as an artifact for 30 days and uploaded to Gofile; links appear in the job summary. Tested locally: champion -> replay -> 1080p MP4.
 
 ## Pins
-Node 22 (.nvmrc), planck 1.5.1, canvas 3.2.3 (optional, render only), `npm ci` from package-lock.json.
+Node 22 (.nvmrc), planck 1.4.2, render uses @napi-rs/canvas from render/package.json, `npm ci` from package-lock.json.
 
 ## Stages 2/3
 Run train with stage=2 and warm_from=stage1-gen-0500 (any saved champion). The runner passes it to createState({warmStart}). On resume the state file wins and warm_from is ignored.
+
+## Separate runs (run_name)
+Every run lives in its own folder `ckpt/<run_name>/` on the checkpoints branch (default `main`), so a short side run (e.g. run_name=samples, generations=3 for Sina's gen 1-3 diverse fighters) never resumes from or overwrites the main run. render takes the same run_name, plus `sample` 0-5 for the diverse fighters.
+Note: a run started before run_name existed wrote to the branch root `ckpt/`; move it with `git mv` into `main/` once it finishes, or render it from the root by adding a `root` run_name folder.
