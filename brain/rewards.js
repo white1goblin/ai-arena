@@ -1,5 +1,7 @@
 // Per-step reward shaping for each curriculum stage (King, room #126).
 // `ev` = events returned by match.step(); `me`/`op` = match.info(side) for the scored fighter / opponent.
+// Weight of the stay-upright bonus in stages 2-3 (env UPRIGHT_W, default 1). Raised for the 'fight standing' fine-tune (Nima #239).
+export const UPRIGHT_W = Number(process.env.UPRIGHT_W || 1);
 export const STAGES = {
   1: { name: 'stand', opponent: 'none', seconds: 10 },
   2: { name: 'dummy', opponent: 'dummy', seconds: 15 },
@@ -36,7 +38,7 @@ export function makeScorer(stage, side, consts) {
           if (prevDist !== null && upright) total += 0.5 * (prevDist - d);
           prevDist = d;
         }
-        total += 1.0 * u * dt; // up to +15 per 15 s round for staying fully upright
+        total += UPRIGHT_W * u * dt; // up to +15*UPRIGHT_W per 15 s round for staying fully upright
         total -= 1e-3 * (me.energy ?? 0);
         if (me.torsoOnGround && !fell) { total -= 5; fell = true; tally.falls++; }
         if (ev.offEdge === side) { total -= 20; tally.offEdge++; }
