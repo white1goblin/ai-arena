@@ -58,6 +58,12 @@ while (true) {
   const g0 = Date.now();
   const m = brain.step(state);
   gen = m.gen;
+  // King: robust champion check every 10 gens -> holdout.csv (Sina #208); separate file so metrics.csv columns stay stable
+  if (m.holdout_score != null) {
+    const hp = path.join(CKPT, "holdout.csv");
+    if (!fs.existsSync(hp)) fs.writeFileSync(hp, "stage,gen,holdout_score,holdout_falls,holdout_head,holdout_hits\n");
+    fs.appendFileSync(hp, [STAGE, gen, m.holdout_score.toFixed(3), m.holdout_falls, m.holdout_head.toFixed(3), m.holdout_hits.toFixed(2)].join(",") + "\n");
+  }
   fs.appendFileSync(metricsPath, [STAGE, gen, m.best, m.mean, m.hits ?? 0, m.falls ?? 0, m.parries ?? 0, m.avg_head_height ?? "", m.off_edge_losses ?? 0, ((Date.now() - g0) / 1000).toFixed(2)].join(",") + "\n");
   if (gen % EVERY === 0 || gen <= ALL_UNTIL) { save(gen); lastSaved = gen; console.log(`gen ${gen} best ${m.best} mean ${m.mean} (checkpoint)`); }
   if (gen >= TARGET_GENS) break;
