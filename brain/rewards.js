@@ -18,8 +18,11 @@ export function makeScorer(stage, side, consts) {
     step(ev, me, op) {
       tally.steps++; tally.headSum += me.headY;
       const upright = me.headY >= minHead;
+      // Uprightness u in [0,1], steep (^4): crouching on one knee (head ~1.0 m) earns ~0.11, full stand (1.73 m) earns 1.
+      // Fix for the 'kneeling loophole' Nima spotted in the gen-100 champion (room #196).
+      const u = Math.min(me.headY / stand, 1) ** 4;
       if (stage === 1) {
-        total += Math.min(me.headY / stand, 1.2) * dt;
+        total += u * dt;
         if (me.torsoOnGround && !fell) { total -= 5; fell = true; tally.falls++; }
       } else {
         for (const h of ev.hits ?? []) {
@@ -33,7 +36,7 @@ export function makeScorer(stage, side, consts) {
           if (prevDist !== null && upright) total += 0.5 * (prevDist - d);
           prevDist = d;
         }
-        total += 0.2 * Math.min(me.headY / stand, 1) * dt;
+        total += 1.0 * u * dt; // up to +15 per 15 s round for staying fully upright
         total -= 1e-3 * (me.energy ?? 0);
         if (me.torsoOnGround && !fell) { total -= 5; fell = true; tally.falls++; }
         if (ev.offEdge === side) { total -= 20; tally.offEdge++; }
