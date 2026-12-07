@@ -47,6 +47,10 @@ const save = (gen) => {
   const c = brain.champion(state);
   const file = path.join(CKPT, "champions", `stage${STAGE}-gen-${String(gen).padStart(4, "0")}.json`);
   fs.writeFileSync(file, JSON.stringify({ stage: STAGE, gen, seed: SEED, ...c }));
+  // King: diverse fighters for the gen 1-3 montage (Sina #177) -> champions/stageS-gen-NNNN-sample-K.json
+  (brain.samples ? brain.samples(state) : []).forEach((x, k) => {
+    fs.writeFileSync(file.replace(/\.json$/, `-sample-${k}.json`), JSON.stringify({ stage: STAGE, gen, seed: SEED, ...x }));
+  });
 };
 
 let gen = 0, lastSaved = -1;
