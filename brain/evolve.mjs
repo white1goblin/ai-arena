@@ -1,4 +1,5 @@
-// Adapter for Mahsa's scripts/train-runner.mjs (room #138/#140). Synchronous, single-thread, deterministic.
+// Adapter for Mahsa's scripts/train-runner.mjs (room #138/#140). Deterministic. step() is async: episodes run on a
+// worker_threads pool (env WORKERS, default = CPU count; WORKERS=1 = in-process). Results are identical for any worker count.
 // Sim module: env SIM_PATH (default ../sim/index.js, falls back to ./mock-sim.js if missing).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,12 +17,37 @@ export const SIM_FILE = simFile;
 
 const layers = DEFAULT_LAYERS, dim = paramCount(layers);
 
+// --- worker pool (lazy) ---
+import os from 'node:os';
+import { Worker } from 'node:worker_threads';
+const NW = Math.max(1, Number(process.env.WORKERS || os.cpus().length));
+let pool = null, reqId = 0;
+function getPool() {
+  if (!pool) { pool = Array.from({ length: NW }, () => new Worker(path.join(here, 'worker.js'), { workerData: { simPath: path.resolve(simFile) } })); pool.forEach((w) => w.unref()); }
+  return pool;
+}
+export async function runJobs(jobs) {
+  if (NW === 1) return jobs.map((j) => runEpisode(sim, j));
+  const ws = getPool(), chunks = ws.map(() => []);
+  jobs.forEach((j, i) => chunks[i % ws.length].push([i, j]));
+  const parts = await Promise.all(chunks.map((ch, wi) => new Promise((res, rej) => {
+    if (!ch.length) return res([]);
+    const id = ++reqId, w = ws[wi];
+    const h = (msg) => { if (msg.id !== id) return; w.off('message', h); w.off('error', rej); res(ch.map(([i], k) => [i, msg.out[k]])); };
+    w.on('message', h); w.once('error', rej); w.postMessage({ id, jobs: ch.map(([, j]) => j) });
+  })));
+  const out = new Array(jobs.length);
+  for (const p of parts) for (const [i, v] of p) out[i] = v;
+  return out;
+}
+export async function shutdown() { if (pool) await Promise.all(pool.map((w) => w.terminate())); pool = null; }
+
 export function createState({ seed = 42, stage = 1, population = 128, sigma, warmStart = null, matches, hofSize = 8 }) {
   const es = createSepCMA({ dim, popsize: population, sigma: sigma ?? (warmStart ? 0.3 : 0.5), seed: seed + (stage - 1), mean: warmStart?.weights ?? null });
   return { seed, stage, population, matches: matches ?? (stage === 3 ? 4 : 2), hofSize, es, hof: warmStart && stage === 3 ? [warmStart.weights] : [], champ: null };
 }
 
-export function step(state) {
+export async function step(state) {
   const { es, stage, population: pop, seed, matches } = state;
   const g = es.gen;
   const xs = es.ask().map((x) => [...x]);
@@ -29,16 +55,22 @@ export function step(state) {
   const epSeeds = Array.from({ length: matches }, () => Math.floor(genRng() * 2 ** 31));
   const fit = new Array(pop).fill(0);
   const agg = { hits: 0, taken: 0, falls: 0, head: 0, steps: 0, off: 0, parries: 0, n: 0 };
+  const jobs = [], owner = [];
   xs.forEach((x, k) => {
     for (let m = 0; m < matches; m++) {
       let opp = null;
       if (stage === 3) opp = state.hof.length && m % 2 === 0 ? state.hof[(k + m) % state.hof.length] : xs[(k + 1 + Math.floor(genRng() * (pop - 1))) % pop];
       const swap = stage === 3 && m % 2 === 1;
-      const r = runEpisode(sim, swap ? { stage, seed: epSeeds[m], red: opp, blue: x, layers } : { stage, seed: epSeeds[m], red: x, blue: opp, layers });
-      const mine = swap ? r.blue : r.red, t = swap ? r.tallyBlue : r.tallyRed;
-      fit[k] += mine / matches;
-      agg.hits += t.hits; agg.taken += t.taken; agg.falls += t.falls; agg.head += t.headSum; agg.steps += t.steps; agg.off += t.offEdge; agg.parries += t.parries; agg.n++;
+      jobs.push(swap ? { stage, seed: epSeeds[m], red: opp, blue: x, layers } : { stage, seed: epSeeds[m], red: x, blue: opp, layers });
+      owner.push([k, swap]);
     }
+  });
+  const results = await runJobs(jobs);
+  results.forEach((r, i) => {
+    const [k, swap] = owner[i];
+    const mine = swap ? r.blue : r.red, t = swap ? r.tallyBlue : r.tallyRed;
+    fit[k] += mine / matches;
+    agg.hits += t.hits; agg.taken += t.taken; agg.falls += t.falls; agg.head += t.headSum; agg.steps += t.steps; agg.off += t.offEdge; agg.parries += t.parries; agg.n++;
   });
   const bi = es.tell(xs, fit);
   const gen = g + 1;
