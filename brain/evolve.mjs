@@ -44,6 +44,16 @@ export function step(state) {
   const gen = g + 1;
   const opp = stage === 3 ? (state.hof.length ? state.hof[state.hof.length - 1] : xs[(bi + 1) % pop]) : null;
   state.champ = { weights: xs[bi], opponentWeights: opp, matchSeed: epSeeds[0], stage, gen, layers, fitness: fit[bi] };
+  // Diverse samples for the comedy montage (Sina #177): first SAMPLE_GENS gens, N fighters spread across the fitness ranking.
+  state.samples = null;
+  if (gen <= (state.sampleGens ?? 3)) {
+    const order = fit.map((f, i) => [f, i]).sort((a, b) => b[0] - a[0]).map((p) => p[1]);
+    const n = Math.min(state.sampleCount ?? 6, pop);
+    state.samples = Array.from({ length: n }, (_, j) => {
+      const rank = Math.round((j * (pop - 1)) / Math.max(n - 1, 1)), k = order[rank];
+      return { weights: xs[k], opponentWeights: opp, matchSeed: epSeeds[0], stage, gen, layers, fitness: fit[k], rank };
+    });
+  }
   if (stage === 3 && gen % 10 === 0) { state.hof.push(xs[bi]); if (state.hof.length > state.hofSize) state.hof.shift(); }
   return {
     gen, best: fit[bi], mean: fit.reduce((a, b) => a + b, 0) / pop,
@@ -53,6 +63,9 @@ export function step(state) {
 }
 
 export function champion(state) { return state.champ; }
+
+// Extra fighters to render this gen (only for the first few gens), else []. Each has the champion() shape + rank/fitness.
+export function samples(state) { return state.samples ?? []; }
 
 export function serialize(state) {
   return JSON.stringify({ v: 1, seed: state.seed, stage: state.stage, population: state.population, matches: state.matches, hofSize: state.hofSize, es: state.es.save(), hof: state.hof, champ: state.champ });
