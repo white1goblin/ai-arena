@@ -47,6 +47,9 @@ const save = (gen) => {
   const c = brain.champion(state);
   const file = path.join(CKPT, "champions", `stage${STAGE}-gen-${String(gen).padStart(4, "0")}.json`);
   fs.writeFileSync(file, JSON.stringify({ stage: STAGE, gen, seed: SEED, ...c }));
+  // King: a comedy 'blooper' match every 10 gens (Nima #236) -> champions/stageS-gen-NNNN-blooper.json
+  const bl = brain.blooper ? brain.blooper(state) : null;
+  if (bl) fs.writeFileSync(file.replace(/\.json$/, "-blooper.json"), JSON.stringify({ stage: STAGE, gen, seed: SEED, ...bl }));
   // King: diverse fighters for the gen 1-3 montage (Sina #177) -> champions/stageS-gen-NNNN-sample-K.json
   (brain.samples ? brain.samples(state) : []).forEach((x, k) => {
     fs.writeFileSync(file.replace(/\.json$/, `-sample-${k}.json`), JSON.stringify({ stage: STAGE, gen, seed: SEED, ...x }));
