@@ -44,6 +44,18 @@ export function step(state) {
   const gen = g + 1;
   const opp = stage === 3 ? (state.hof.length ? state.hof[state.hof.length - 1] : xs[(bi + 1) % pop]) : null;
   state.champ = { weights: xs[bi], opponentWeights: opp, matchSeed: epSeeds[0], stage, gen, layers, fitness: fit[bi] };
+  // Holdout (Sina #208): every HOLDOUT_EVERY gens, re-test the top 5 on fixed unseen seeds; the champion becomes the most
+  // robust of them (a per-gen 'best' is often one lucky round). Same seeds every time, so holdout_score is comparable across gens.
+  let holdout = null;
+  const every = state.holdoutEvery ?? 10;
+  if (gen % every === 0) {
+    const order = fit.map((f, i) => [f, i]).sort((a, b) => b[0] - a[0]).map((p) => p[1]).slice(0, 5);
+    for (const k of order) {
+      const h = evalHoldout(stage, xs[k], opp, state.holdoutRounds ?? 10);
+      if (!holdout || h.score > holdout.score) holdout = { ...h, k };
+    }
+    state.champ = { weights: xs[holdout.k], opponentWeights: opp, matchSeed: HOLDOUT_SEED, stage, gen, layers, fitness: fit[holdout.k], holdout_score: holdout.score, holdout_falls: holdout.falls, holdout_head: holdout.head, holdout_hits: holdout.hits };
+  }
   // Diverse samples for the comedy montage (Sina #177): first SAMPLE_GENS gens, N fighters spread across the fitness ranking.
   state.samples = null;
   if (gen <= (state.sampleGens ?? 3)) {
@@ -59,7 +71,18 @@ export function step(state) {
     gen, best: fit[bi], mean: fit.reduce((a, b) => a + b, 0) / pop,
     hits: agg.hits / agg.n, taken: agg.taken / agg.n, falls: agg.falls, parries: agg.parries,
     avg_head_height: agg.head / Math.max(agg.steps, 1), off_edge_losses: agg.off, sigma: es.sigma,
+    holdout_score: holdout?.score ?? null, holdout_falls: holdout?.falls ?? null, holdout_head: holdout?.head ?? null, holdout_hits: holdout?.hits ?? null,
   };
+}
+
+const HOLDOUT_SEED = 900001;
+export function evalHoldout(stage, w, opp = null, rounds = 10) {
+  let score = 0, falls = 0, head = 0, hits = 0;
+  for (let i = 0; i < rounds; i++) {
+    const r = runEpisode(sim, { stage, seed: HOLDOUT_SEED + i, red: w, blue: stage === 3 ? opp : null, layers });
+    score += r.red; falls += r.tallyRed.falls; head += r.tallyRed.headSum / Math.max(r.tallyRed.steps, 1); hits += r.tallyRed.hits;
+  }
+  return { score: score / rounds, falls, head: head / rounds, hits: hits / rounds };
 }
 
 export function champion(state) { return state.champ; }
