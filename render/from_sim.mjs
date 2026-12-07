@@ -11,7 +11,12 @@ const [inp, outp] = process.argv.slice(2);
 const mi = process.argv.indexOf('--max-seconds');
 const maxSteps = mi > 0 ? Number(process.argv[mi + 1]) * 60 : Infinity;
 const here = path.dirname(new URL(import.meta.url).pathname);
-const res = await replay(inp, path.join(here, '../brain/sim-adapter.js'));
+let src = inp;
+{ // accept champion files (ckpt/champions/stageS-gen-NNNN.json) too
+  const j = JSON.parse(fs.readFileSync(inp, 'utf8'));
+  if (j.weights) { src = path.join(path.dirname(outp), '.champ-replay.json'); fs.writeFileSync(src, JSON.stringify({ stage: j.stage, gen: j.gen, seed: j.matchSeed, layers: j.layers, red: j.weights, blue: j.opponentWeights || null })); }
+}
+const res = await replay(src, path.join(here, '../brain/sim-adapter.js'));
 const meta = res.meta;
 const rot = (x, y, a) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
 
