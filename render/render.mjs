@@ -8,17 +8,36 @@ import { spawn } from 'child_process';
 const args = process.argv.slice(2);
 const [inPath, outPath] = args;
 const vertical = args.includes('--vertical');
-const capIdx = args.indexOf('--caption');
-const caption = capIdx >= 0 ? args[capIdx + 1] : null;
+const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; };
+const caption = opt('--caption');
+const titleCard = opt('--title-card');
+const focus = opt('--focus'); // '0' or '1' = frame only that fighter
 const R = JSON.parse(fs.readFileSync(inPath, 'utf8'));
 const W = vertical ? 1080 : 1920, H = vertical ? 1920 : 1080;
 const FPS = R.fps || 60;
 const OUT_FPS = 30;
 const step = Math.max(1, Math.round(FPS / OUT_FPS));
 const arenaW = (R.arena && R.arena.width) || 12;
-const scale = (vertical ? W * 0.92 : W * 0.78) / arenaW; // px per meter
-const groundPx = vertical ? H * 0.66 : H * 0.80;
-const toPx = (x, y) => [W / 2 + x * scale, groundPx - y * scale];
+// follow camera: frames the fighters (bbox + margin), smoothed; ground stays at a fixed screen height
+const groundPx = vertical ? H * 0.78 : H * 0.82;
+const minScale = (vertical ? W * 0.92 : W * 0.78) / arenaW;
+const cam = { cx: 0, scale: minScale, init: false };
+let scale = minScale;
+const toPx = (x, y) => [W / 2 + (x - cam.cx) * scale, groundPx - y * scale];
+function updateCamera(f) {
+  let lo = Infinity, hi = -Infinity;
+  for (const [bi, ps] of f.bodies.entries()) if (focus == null || String(bi) === focus) for (const p of ps) { lo = Math.min(lo, p.x - 0.6); hi = Math.max(hi, p.x + 0.6); }
+  if (!isFinite(lo)) return;
+  const span = Math.max(hi - lo, 2.2);
+  const targetH = vertical ? 0.42 : 0.5; // fighter (~2 m) height share of frame
+  let s = Math.min((H * targetH) / 2.0, (W * 0.86) / span);
+  s = Math.max(s, minScale);
+  const cx = (lo + hi) / 2;
+  if (!cam.init) { cam.cx = cx; cam.scale = s; cam.init = true; }
+  cam.cx += (cx - cam.cx) * 0.1; cam.scale += (s - cam.scale) * 0.1; scale = cam.scale;
+}
+const trails = [[], []];
+let shake = 0;
 
 const canvas = createCanvas(W, H);
 const g = canvas.getContext('2d');
@@ -84,9 +103,14 @@ function background(mono) {
   sky.addColorStop(0, '#0d1024'); sky.addColorStop(0.7, '#2a1c3c'); sky.addColorStop(1, '#120b18');
   g.fillStyle = sky; g.fillRect(0, 0, W, H);
   const [lx] = toPx(-arenaW / 2, 0), [rx] = toPx(arenaW / 2, 0);
-  g.fillStyle = '#3a3550'; g.fillRect(lx, groundPx, rx - lx, 18 * (scale / 100) + 14);
-  g.fillStyle = '#8f86b8'; g.fillRect(lx, groundPx, rx - lx, 4);
-  g.fillStyle = '#1a1626'; g.fillRect(lx + 20, groundPx + 18, rx - lx - 40, H - groundPx);
+  const L = Math.max(-50, lx), Rr = Math.min(W + 50, rx);
+  g.fillStyle = '#8f86b8'; g.fillRect(L, groundPx, Rr - L, 5);
+  const refl = g.createLinearGradient(0, groundPx, 0, H);
+  refl.addColorStop(0, '#3a3550'); refl.addColorStop(1, '#0d0a14');
+  g.fillStyle = refl; g.fillRect(L, groundPx + 5, Rr - L, H - groundPx);
+  // distance marks so camera motion reads
+  g.fillStyle = 'rgba(143,134,184,0.35)';
+  for (let m = -arenaW / 2; m <= arenaW / 2; m += 1) { const [mx] = toPx(m, 0); g.fillRect(mx - 1, groundPx + 5, 2, 14); }
 }
 
 function speedLines(x, y) {
@@ -103,7 +127,7 @@ function captionDraw(text, alpha) {
   const [l1, l2] = text.split('|');
   g.save(); g.globalAlpha = alpha; g.textAlign = 'center';
   const big = vertical ? 96 : 84; g.lineJoin = 'round';
-  const y0 = vertical ? H * 0.16 : H * 0.15;
+  const y0 = vertical ? 300 : H * 0.15;
   g.font = `900 ${big}px sans-serif`;
   g.lineWidth = 14; g.strokeStyle = '#000'; g.strokeText(l1, W / 2, y0); g.fillStyle = '#fff'; g.fillText(l1, W / 2, y0);
   if (l2) { g.strokeText(l2, W / 2, y0 + big * 1.1); g.fillStyle = '#ffd23f'; g.fillText(l2, W / 2, y0 + big * 1.1); }
@@ -111,21 +135,33 @@ function captionDraw(text, alpha) {
 }
 
 function hud(f) {
-  g.save(); g.font = `800 ${vertical ? 44 : 38}px sans-serif`; g.textAlign = 'left';
-  const y = vertical ? H * 0.06 : 60;
-  if (f.gen != null) { g.fillStyle = '#ffd23f'; g.fillText(`GEN ${f.gen}`, 40, y); }
-  if (f.score) {
-    g.textAlign = 'right';
-    g.fillStyle = R.fighters[0].color; g.fillText(`${R.fighters[0].name} ${f.score[0]}`, W - 260, y);
-    g.fillStyle = R.fighters[1].color; g.fillText(`${f.score[1]} ${R.fighters[1].name}`, W - 40, y);
+  g.save(); g.lineJoin = 'round';
+  const big = vertical ? 110 : 52, y = vertical ? 230 : 70;
+  const txt = (t, x, yy, col, size, align) => { g.font = `900 ${size}px sans-serif`; g.textAlign = align; g.lineWidth = size * 0.16; g.strokeStyle = '#000'; g.strokeText(t, x, yy); g.fillStyle = col; g.fillText(t, x, yy); };
+  if (vertical) {
+    if (f.gen != null) txt(`GEN ${f.gen}`, W / 2, y, '#ffd23f', big, 'center');
+    if (f.score && f.bodies[1] && f.bodies[1].length) { txt(`${f.score[0]}`, W * 0.2, y, R.fighters[0].color, big * 0.8, 'center'); txt(`${f.score[1]}`, W * 0.8, y, R.fighters[1].color, big * 0.8, 'center'); }
+  } else {
+    if (f.gen != null) txt(`GEN ${f.gen}`, 40, y, '#ffd23f', big, 'left');
+    if (f.score && f.bodies[1] && f.bodies[1].length) { txt(`${R.fighters[0].name} ${f.score[0]}`, W - 300, y, R.fighters[0].color, big * 0.8, 'right'); txt(`${f.score[1]} ${R.fighters[1].name}`, W - 40, y, R.fighters[1].color, big * 0.8, 'right'); }
   }
   g.restore();
 }
+function drawTrails() {
+  for (const tr of trails) for (let i = 1; i < tr.length; i++) {
+    const a = toPx(tr[i - 1][0], tr[i - 1][1]), b = toPx(tr[i][0], tr[i][1]);
+    g.strokeStyle = `rgba(200,235,255,${(i / tr.length) * 0.7})`; g.lineWidth = 3 + i * 2;
+    g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+  }
+}
+function swordTip(p) { return p.tip || [p.x + Math.cos(p.a) * p.len / 2, p.y + Math.sin(p.a) * p.len / 2]; }
 
 function drawFrame(f, mono, zoom) {
   g.save();
+  if (shake > 0 && !mono) { g.translate((Math.random() - 0.5) * shake * 4, (Math.random() - 0.5) * shake * 4); }
   if (zoom) { g.translate(zoom.x, zoom.y); g.scale(zoom.s, zoom.s); g.translate(-zoom.x, -zoom.y); }
   background(mono);
+  if (!mono) drawTrails();
   f.bodies.forEach((parts, i) => {
     const col = R.fighters[i].color;
     for (const p of parts) {
@@ -143,21 +179,31 @@ async function push() {
 }
 
 const HIT_FREEZE = 8, IMPACT = 3; // output frames
-let capAlpha = caption ? 1 : 0;
+const lastHitIdx = (() => { let k = -1; R.frames.forEach((f, j) => { if ((f.events || []).some(e => e.type === 'hit')) k = j; }); return k; })();
+if (titleCard) { // full-screen text card, 0.5 s
+  const [l1, l2] = titleCard.split('|');
+  for (let k = 0; k < OUT_FPS / 2; k++) { g.fillStyle = '#000'; g.fillRect(0, 0, W, H); g.textAlign = 'center'; g.font = `900 ${vertical ? 200 : 180}px sans-serif`; g.fillStyle = '#ffd23f'; g.fillText(l1, W / 2, H / 2 + (l2 ? -40 : 60)); if (l2) { g.font = `900 ${vertical ? 90 : 80}px sans-serif`; g.fillStyle = '#fff'; g.fillText(l2, W / 2, H / 2 + 110); } await push(); }
+}
 for (let i = 0; i < R.frames.length; i += step) {
   const f = R.frames[i];
-  // collect hits in this output step
+  updateCamera(f);
+  f.bodies.forEach((ps, k) => { const sw = ps.find(p => p.part === 'sword'); if (!sw) return; const tp = swordTip(sw); const tr = trails[k]; const last = tr[tr.length - 1];
+    const fast = last && Math.hypot(tp[0] - last[0], tp[1] - last[1]) * OUT_FPS > 4; tr.push(tp); if (!fast) tr.length = 0, tr.push(tp); while (tr.length > 6) tr.shift(); });
   const hits = [];
-  for (let k = i; k < Math.min(i + step, R.frames.length); k++) for (const e of (R.frames[k].events || [])) if (e.type === 'hit') hits.push(e);
-  drawFrame(f, false); hud(f); captionDraw(caption, capAlpha); await push();
+  let hitAt = -1;
+  for (let k = i; k < Math.min(i + step, R.frames.length); k++) for (const e of (R.frames[k].events || [])) if (e.type === 'hit') { hits.push(e); hitAt = k; }
+  drawFrame(f, false); hud(f); captionDraw(caption, 1); await push();
+  if (shake > 0) shake--;
   for (const h of hits) {
     const [hx, hy] = toPx(h.x, h.y);
+    g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); await push(); await push(); // white flash
     for (let k = 0; k < IMPACT; k++) { drawFrame(f, true); speedLines(hx, hy); await push(); }
-    for (let k = 0; k < HIT_FREEZE; k++) {
-      drawFrame(f, false, { x: hx, y: hy, s: 1.0 + 0.06 * (k + 1) });
-      hud(f);
-      captionDraw(`${h.zone === 'head' ? 'HEAD' : 'CLEAN'}|HIT!`, 1); await push();
+    const freeze = hitAt === lastHitIdx ? Math.round(OUT_FPS * 0.6) : HIT_FREEZE;
+    for (let k = 0; k < freeze; k++) {
+      drawFrame(f, false, { x: hx, y: hy, s: 1.0 + 0.06 * Math.min(k + 1, 8) });
+      hud(f); captionDraw(`${h.zone === 'head' ? 'HEAD' : 'CLEAN'}|HIT!`, 1); await push();
     }
+    shake = 8;
   }
 }
 ff.stdin.end();
