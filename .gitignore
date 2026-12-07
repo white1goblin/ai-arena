@@ -1,0 +1,6 @@
+node_modules/
+ckpt/
+out/
+*.mp4
+*.png
+!story/**/*.png
