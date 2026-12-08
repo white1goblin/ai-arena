@@ -1,7 +1,1 @@
-{
-  "name": "ai-arena",
-  "private": true,
-  "engines": { "node": ">=22 <23" },
-  "scripts": { "test:sim": "node sim/test.js 1000" },
-  "dependencies": { "planck": "1.4.2" }
-}
+{ "name": "ai-arena-render", "type": "module", "private": true, "dependencies": { "@napi-rs/canvas": "1.2.1" } }
